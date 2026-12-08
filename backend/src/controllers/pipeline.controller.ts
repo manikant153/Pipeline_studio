@@ -1,6 +1,9 @@
-import { Request, Response } from 'express';
+﻿import { Request, Response } from 'express';
 import { PipelineConfig, SimulateRequestDTO } from '../../../shared/pipeline.contract.js';
 import { DEFAULT_CONFIG, PRESET_QUESTIONS, simulateRiscPipeline } from '../engine/pipelineSimulator.js';
+
+const MAX_SOURCE_CHARS = 50_000;
+const MAX_INSTRUCTION_LINES = 200;
 
 function sanitizeConfig(raw: unknown): PipelineConfig {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_CONFIG };
@@ -57,8 +60,14 @@ export function postSimulate(req: Request, res: Response): void {
 
   const sourceCode =
     typeof body.sourceCode === 'string' ? body.sourceCode : PRESET_QUESTIONS[0].sourceCode;
-  if (sourceCode.length > 50_000) {
-    res.status(400).json({ error: 'sourceCode exceeds maximum allowed size (50KB).' });
+  if (sourceCode.length > MAX_SOURCE_CHARS) {
+    res.status(400).json({ error: `sourceCode exceeds maximum allowed size (${MAX_SOURCE_CHARS} chars).` });
+    return;
+  }
+
+  const lineCount = sourceCode.split(/\r?\n/).length;
+  if (lineCount > MAX_INSTRUCTION_LINES) {
+    res.status(400).json({ error: `sourceCode exceeds maximum allowed lines (${MAX_INSTRUCTION_LINES}).` });
     return;
   }
 

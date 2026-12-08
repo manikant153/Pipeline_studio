@@ -1,4 +1,4 @@
-import { create } from 'zustand';
+﻿import { create } from 'zustand';
 import {
   PipelineConfig,
   PipelineSimulationResult,
@@ -9,10 +9,7 @@ import {
   LOCAL_PRESETS,
   localSimulateFallback,
 } from '../services/localFallbackEngine';
-import {
-  fetchPresetsFromBackend,
-  fetchSimulationFromBackend,
-} from '../services/pipelineApi';
+import { fetchPresetsFromBackend } from '../services/pipelineApi';
 
 export type StudioTab =
   | 'visualizer'
@@ -45,9 +42,9 @@ interface PipelineState {
   appTourStep: number;
 
   initStudio: () => Promise<void>;
-  setSourceCode: (code: string) => Promise<void>;
-  updateConfig: (partial: Partial<PipelineConfig>) => Promise<void>;
-  loadPreset: (preset: PresetQuestionDTO) => Promise<void>;
+  setSourceCode: (code: string) => void;
+  updateConfig: (partial: Partial<PipelineConfig>) => void;
+  loadPreset: (preset: PresetQuestionDTO) => void;
   goToCycle: (cycle: number) => void;
   stepForward: () => void;
   stepBack: () => void;
@@ -63,8 +60,6 @@ interface PipelineState {
   closeAppTour: () => void;
   setAppTourStep: (step: number) => void;
 }
-
-let latestSimRequestId = 0;
 
 export const usePipelineStore = create<PipelineState>((set, get) => ({
   sourceCode: LOCAL_PRESETS[0].sourceCode,
@@ -87,76 +82,54 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   appTourStep: 0,
 
   initStudio: async () => {
-    const reqId = ++latestSimRequestId;
-    set({ isLoading: true });
-    const [presets, simRes] = await Promise.all([
-      fetchPresetsFromBackend(),
-      fetchSimulationFromBackend(get().sourceCode, get().config),
-    ]);
-    if (reqId !== latestSimRequestId) return;
-    set({
-      presets,
-      simulation: simRes.result,
-      engineSource: simRes.source,
-      isLoading: false,
-    });
+    const localSim = localSimulateFallback(get().sourceCode, get().config);
+    set({ simulation: localSim, engineSource: 'local-fallback', isLoading: false });
+    const presets = await fetchPresetsFromBackend();
+    if (Array.isArray(presets) && presets.length > 0) {
+      set({ presets });
+    }
   },
 
-  setSourceCode: async (code) => {
-    const reqId = ++latestSimRequestId;
+  setSourceCode: (code) => {
+    const nextSim = localSimulateFallback(code, get().config);
     set({
       sourceCode: code,
+      simulation: nextSim,
+      engineSource: 'local-fallback',
       currentCycle: 1,
       maxReachedCycle: 1,
       lastQuizFeedback: null,
       isPlaying: false,
-      isLoading: true,
-    });
-    const simRes = await fetchSimulationFromBackend(code, get().config);
-    if (reqId !== latestSimRequestId) return;
-    set({
-      simulation: simRes.result,
-      engineSource: simRes.source,
       isLoading: false,
     });
   },
 
-  updateConfig: async (partial) => {
-    const reqId = ++latestSimRequestId;
+  updateConfig: (partial) => {
     const nextConfig = { ...get().config, ...partial };
+    const nextSim = localSimulateFallback(get().sourceCode, nextConfig);
     set({
       config: nextConfig,
+      simulation: nextSim,
+      engineSource: 'local-fallback',
       currentCycle: 1,
       maxReachedCycle: 1,
       lastQuizFeedback: null,
       isPlaying: false,
-      isLoading: true,
-    });
-    const simRes = await fetchSimulationFromBackend(get().sourceCode, nextConfig);
-    if (reqId !== latestSimRequestId) return;
-    set({
-      simulation: simRes.result,
-      engineSource: simRes.source,
       isLoading: false,
     });
   },
 
-  loadPreset: async (preset) => {
-    const reqId = ++latestSimRequestId;
+  loadPreset: (preset) => {
+    const nextSim = localSimulateFallback(preset.sourceCode, preset.config);
     set({
       sourceCode: preset.sourceCode,
       config: preset.config,
+      simulation: nextSim,
+      engineSource: 'local-fallback',
       currentCycle: 1,
       maxReachedCycle: 1,
       lastQuizFeedback: null,
       isPlaying: false,
-      isLoading: true,
-    });
-    const simRes = await fetchSimulationFromBackend(preset.sourceCode, preset.config);
-    if (reqId !== latestSimRequestId) return;
-    set({
-      simulation: simRes.result,
-      engineSource: simRes.source,
       isLoading: false,
     });
   },
@@ -216,7 +189,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       FLOW: 'Normal Pipeline Shift',
       STALL: '1-Cycle Stall Bubble',
       FORWARD: 'Forwarding Bypass (0 Stalls)',
-      FLUSH: 'Branch Taken → Flush',
+      FLUSH: 'Branch Taken -> Flush',
     };
 
     const nextCycle = currentCycle + 1;
