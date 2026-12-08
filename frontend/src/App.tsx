@@ -5,6 +5,8 @@ import { GuidedTourOverlay } from './features/onboarding/GuidedTourOverlay';
 import { AppSpotlightTour } from './features/onboarding/AppSpotlightTour';
 import { WelcomeLandingModal } from './features/onboarding/WelcomeLandingModal';
 
+type ZoomedPanel = 'matrix' | 'editor' | null;
+
 export function App() {
   const {
     sourceCode,
@@ -48,6 +50,7 @@ export function App() {
 
   const [midRunBlockModal, setMidRunBlockModal] = useState(false);
   const [lockNoticeToast, setLockNoticeToast] = useState<string | null>(null);
+  const [zoomedPanel, setZoomedPanel] = useState<ZoomedPanel>(null);
 
   useEffect(() => {
     void initStudio();
@@ -77,6 +80,17 @@ export function App() {
     const t = setTimeout(() => setLockNoticeToast(null), 4500);
     return () => clearTimeout(t);
   }, [lockNoticeToast]);
+
+  useEffect(() => {
+    if (!zoomedPanel) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setZoomedPanel(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [zoomedPanel]);
 
   const isPipelineMidRun = isPlaying || currentCycle > 1;
 
@@ -198,16 +212,30 @@ export function App() {
     setDraftCode(nextCode);
   };
 
-  const renderMatrixTable = (forceFull = false) => {
+  const sourceLines = sourceCode.split(/\r?\n/);
+
+  const renderMatrixTable = (forceFull = false, isZoomed = false) => {
     const revealUpTo = forceFull ? simulation.totalCycles : visibleCycleLimit;
 
     return (
-      <div className="space-y-1.5">
-        <div className="w-full overflow-x-auto touch-pan-x pb-1">
-          <table className="w-full min-w-[640px] border-collapse mono text-[10px] md:text-[11px]">
+      <div className="space-y-2">
+        <div
+          className={`w-full overflow-x-auto touch-pan-x pb-1 ${
+            isZoomed ? 'max-h-[66vh] overflow-y-auto' : ''
+          }`}
+        >
+          <table
+            className={`w-full min-w-[640px] border-collapse mono ${
+              isZoomed ? 'text-xs sm:text-sm' : 'text-[10px] md:text-[11px]'
+            }`}
+          >
             <thead>
               <tr>
-                <th className="sticky left-0 z-10 border-2 border-[#18181B] bg-[#18181B] text-white px-2 py-1.5 text-left whitespace-nowrap">
+                <th
+                  className={`sticky left-0 top-0 z-20 border-2 border-[#18181B] bg-[#18181B] text-white text-left whitespace-nowrap ${
+                    isZoomed ? 'px-3 py-2.5' : 'px-2 py-1.5'
+                  }`}
+                >
                   INST ({simulation.instructions.length})
                 </th>
                 {simulation.cycles.map((c) => {
@@ -216,8 +244,13 @@ export function App() {
                   return (
                     <th
                       key={c.cycle}
-                      onClick={() => goToCycle(c.cycle)}
-                      className={`min-w-[40px] cursor-pointer border-2 border-[#18181B] px-1 py-1 text-center transition-colors ${
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        goToCycle(c.cycle);
+                      }}
+                      className={`sticky top-0 z-10 cursor-pointer border-2 border-[#18181B] text-center transition-colors ${
+                        isZoomed ? 'min-w-[52px] px-2 py-2' : 'min-w-[40px] px-1 py-1'
+                      } ${
                         isCurrent
                           ? 'bg-[#FFD60A] text-[#18181B] font-extrabold'
                           : isRevealed
@@ -239,7 +272,9 @@ export function App() {
                 return (
                   <tr key={inst.id} className={isRowActiveNow ? 'bg-[#FEF9C3]/60' : 'bg-white'}>
                     <td
-                      className={`sticky left-0 z-10 border-2 border-[#18181B] px-2 py-1 font-bold whitespace-nowrap ${
+                      className={`sticky left-0 z-10 border-2 border-[#18181B] font-bold whitespace-nowrap ${
+                        isZoomed ? 'px-3 py-2' : 'px-2 py-1'
+                      } ${
                         isRowActiveNow ? 'bg-[#FEF9C3] text-[#18181B]' : 'bg-[#FFFDF9] text-[#18181B]'
                       }`}
                     >
@@ -266,8 +301,13 @@ export function App() {
                       return (
                         <td
                           key={cIdx}
-                          onClick={() => goToCycle(cNum)}
-                          className={`min-w-[40px] cursor-pointer border-2 border-[#18181B] px-1 py-1 text-center font-extrabold ${cellClasses} ${
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            goToCycle(cNum);
+                          }}
+                          className={`cursor-pointer border-2 border-[#18181B] text-center font-extrabold ${
+                            isZoomed ? 'min-w-[52px] px-2 py-2' : 'min-w-[40px] px-1 py-1'
+                          } ${cellClasses} ${
                             isCurrentCol && displayCell !== '' ? 'tutor-focus-cell cell-pop' : ''
                           } ${isCurrentCol && displayCell === '' ? 'bg-[#FEF9C3]/40' : ''}`}
                         >
@@ -283,7 +323,7 @@ export function App() {
         </div>
 
         {!forceFull && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-700">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-700">
             <span>
               {revealAll ? (
                 <>
@@ -293,12 +333,15 @@ export function App() {
               ) : (
                 <>
                   Plotted <strong>C01 → C{String(visibleCycleLimit).padStart(2, '0')}</strong> (
-                  {config.stageCount}-Stage; swipe table horizontally on mobile).
+                  {config.stageCount}-Stage; click any cycle or cell to jump).
                 </>
               )}
             </span>
             <button
-              onClick={() => setRevealAll(!revealAll)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setRevealAll(!revealAll);
+              }}
               className="underline font-extrabold text-[#18181B] hover:text-[#2563EB] cursor-pointer"
             >
               {revealAll ? 'Switch to Empty-Box Step Mode' : 'Fill All Boxes (Full Plot)'}
@@ -308,6 +351,193 @@ export function App() {
       </div>
     );
   };
+
+  const renderCodeEditorBody = (isZoomed = false) => (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 pb-2 mb-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`${isZoomed ? 'text-sm' : 'text-xs'} font-extrabold text-[#FFD60A]`}>
+            {isEditingCode
+              ? '✎ DRAFT MODE'
+              : isPipelineMidRun
+              ? '🔒 LOCKED (IN FLIGHT)'
+              : '🔒 READY (C01)'}
+          </span>
+
+          {isEditingCode ? (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleCommitAndLock();
+              }}
+              className={`nb-badge bg-[#34D399] text-[#18181B] font-extrabold cursor-pointer ${
+                isZoomed ? 'px-3 py-1 text-xs' : 'px-2.5 py-0.5 text-[10px]'
+              }`}
+            >
+              ✓ Lock & Run Pipeline
+            </button>
+          ) : (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                handleRequestEdit();
+              }}
+              className={`nb-badge font-extrabold cursor-pointer ${
+                isZoomed ? 'px-3 py-1 text-xs' : 'px-2.5 py-0.5 text-[10px]'
+              } ${
+                isPipelineMidRun
+                  ? 'bg-[#FF5A5F] text-white'
+                  : 'bg-[#FFFDF9] text-[#18181B]'
+              }`}
+            >
+              {isPipelineMidRun ? '🔓 Unlock (Reset C01)' : '✎ Edit / Paste Code'}
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {presets.map((p, idx) => (
+            <button
+              key={p.id}
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsEditingCode(false);
+                void loadPreset(p);
+              }}
+              className={`nb-badge bg-[#FFD60A] text-[#18181B] font-extrabold cursor-pointer ${
+                isZoomed ? 'px-2.5 py-1 text-xs' : 'px-2 py-0.5 text-[10px]'
+              }`}
+            >
+              Q{idx + 1}
+            </button>
+          ))}
+
+          {!isZoomed && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setZoomedPanel('editor');
+              }}
+              title="Double-click editor or click here to maximize in center"
+              className="nb-badge bg-[#38BDF8] text-[#18181B] px-2 py-0.5 text-[10px] font-extrabold cursor-pointer"
+            >
+              ⤢ Zoom
+            </button>
+          )}
+        </div>
+      </div>
+
+      {isEditingCode && (
+        <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
+          <span className="text-[11px] text-slate-400 font-bold mr-1">Insert:</span>
+          <button
+            onClick={() => appendInstructionSnippet('ADD R3, R1, R2')}
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs mono text-[#38BDF8] cursor-pointer"
+          >
+            + ADD
+          </button>
+          <button
+            onClick={() => appendInstructionSnippet('LW R1, 0(R2)')}
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs mono text-[#FFD60A] cursor-pointer"
+          >
+            + LW
+          </button>
+          <button
+            onClick={() => appendInstructionSnippet('SUB R5, R3, R4')}
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs mono text-[#A78BFA] cursor-pointer"
+          >
+            + SUB
+          </button>
+          <button
+            onClick={() => appendInstructionSnippet('BEQ R1, R0, TARGET\nTARGET:\nADD R6, R7, R8')}
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs mono text-[#34D399] cursor-pointer"
+          >
+            + BEQ
+          </button>
+          <button
+            onClick={() => setDraftCode('')}
+            className="px-2.5 py-1 rounded bg-red-950 hover:bg-red-900 border border-red-700 text-xs mono text-red-300 cursor-pointer ml-auto"
+          >
+            Clear
+          </button>
+        </div>
+      )}
+
+      {isEditingCode ? (
+        <textarea
+          value={draftCode}
+          onChange={(e) => setDraftCode(e.target.value)}
+          rows={isZoomed ? 16 : 8}
+          spellCheck={false}
+          placeholder="Type or paste any number of RISC instructions, then tap '✓ Lock & Run Pipeline'"
+          className={`w-full bg-[#111827] text-[#34D399] mono p-3 rounded-xl border border-[#FFD60A] focus:outline-none ${
+            isZoomed ? 'text-sm leading-relaxed' : 'text-xs'
+          }`}
+        />
+      ) : (
+        <div
+          onClick={(e) => {
+            if (!isZoomed) return;
+            e.stopPropagation();
+            handleRequestEdit();
+          }}
+          className={`overflow-y-auto rounded-xl border bg-[#111827] p-2 mono space-y-1 transition-colors ${
+            isZoomed ? 'max-h-[60vh] text-xs sm:text-sm' : 'max-h-[210px] text-[11px]'
+          } ${
+            isPipelineMidRun
+              ? 'border-slate-700 cursor-not-allowed'
+              : 'border-slate-700 hover:border-[#FFD60A] cursor-pointer'
+          }`}
+        >
+          {sourceLines.map((line, i) => {
+            const lineNum = i + 1;
+            const activeInfo = activeStageByLine.get(lineNum);
+            const isComment = line.trim().startsWith(';') || line.trim().startsWith('//');
+
+            return (
+              <div
+                key={lineNum}
+                className={`flex items-center justify-between gap-2 px-2.5 py-1 rounded transition-all ${
+                  activeInfo
+                    ? 'bg-[#1E293B] border-l-4 border-[#FFD60A] text-white font-bold'
+                    : isComment
+                    ? 'text-slate-500 italic'
+                    : 'text-slate-300'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 truncate">
+                  <span
+                    className={`${
+                      isZoomed ? 'text-xs w-5' : 'text-[10px] w-3.5'
+                    } text-slate-500 text-right select-none`}
+                  >
+                    {lineNum}
+                  </span>
+                  <span className="truncate">{line || ' '}</span>
+                </div>
+
+                {activeInfo && (
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded font-extrabold ${
+                      isZoomed ? 'text-xs' : 'text-[10px]'
+                    } ${getStageBadgeStyle(activeInfo.stage)}`}
+                  >
+                    {activeInfo.instId} → {activeInfo.stage}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {simulation.parseErrors.length > 0 && (
+        <div className="mt-2 p-2.5 rounded-xl bg-red-950/90 border border-[#FF5A5F] text-xs text-[#FCA5A5] font-bold">
+          ⚠️ Syntax Error: {simulation.parseErrors[0]}
+        </div>
+      )}
+    </>
+  );
 
   const tabs: { id: StudioTab; label: string }[] = [
     { id: 'visualizer', label: '</> STUDIO' },
@@ -332,8 +562,6 @@ export function App() {
           { key: 'EX', label: '3. EX (EXECUTE)', occ: snap?.stageOccupants.EX ?? 'IDLE', accent: '#A78BFA' },
           { key: 'MEM', label: '4. MEM / WB', occ: snap?.stageOccupants.MEM ?? 'IDLE', accent: '#34D399' },
         ];
-
-  const sourceLines = sourceCode.split(/\r?\n/);
 
   const usedRegs = new Set<string>(['R0', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7']);
   simulation.instructions.forEach((inst) => {
@@ -370,13 +598,138 @@ export function App() {
 
       <AppSpotlightTour />
 
+      {/* SPOTLIGHT ZOOM MODAL FOR EXECUTION MATRIX OR CODE EDITOR */}
+      <AnimatePresence>
+        {zoomedPanel && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setZoomedPanel(null)}
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-md flex items-center justify-center p-3 sm:p-6"
+          >
+            <motion.div
+              initial={{ scale: 0.92, opacity: 0, y: 14 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.92, opacity: 0, y: 14 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full max-w-6xl rounded-3xl border-[3px] border-[#18181B] p-4 sm:p-6 shadow-[10px_10px_0px_#18181B] ${
+                zoomedPanel === 'editor'
+                  ? 'bg-[#18181B] text-white max-w-4xl'
+                  : 'bg-[#FFFDF9] text-[#18181B]'
+              }`}
+            >
+              {zoomedPanel === 'matrix' && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#18181B] pb-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="nb-badge bg-[#FFD60A] text-[#18181B] px-3 py-1 text-xs font-extrabold">
+                        ⤢ SPOTLIGHT VIEW · {config.stageCount}-STAGE EXECUTION MATRIX
+                      </span>
+                      <span className="nb-badge bg-[#FEF9C3] px-2.5 py-1 mono text-xs font-extrabold">
+                        C{String(currentCycle).padStart(2, '0')}/C
+                        {String(simulation.totalCycles).padStart(2, '0')} · CPI {simulation.effectiveCPI}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        disabled={currentCycle <= 1}
+                        onClick={stepBack}
+                        className="nb-pill bg-white px-2.5 py-1 text-xs font-extrabold"
+                      >
+                        ◁ BACK
+                      </button>
+                      <button
+                        disabled={currentCycle >= simulation.totalCycles || isEditingCode}
+                        onClick={stepForward}
+                        className="nb-pill bg-[#38BDF8] px-3 py-1 text-xs font-extrabold"
+                      >
+                        NEXT ▷
+                      </button>
+                      <button
+                        disabled={isEditingCode}
+                        onClick={() => {
+                          if (currentCycle >= simulation.totalCycles) resetSim();
+                          setIsPlaying(!isPlaying);
+                        }}
+                        className="nb-pill bg-[#34D399] px-3 py-1 text-xs font-extrabold"
+                      >
+                        {isPlaying ? '❚❚ PAUSE' : '▷ AUTO'}
+                      </button>
+                      <button
+                        onClick={resetSim}
+                        className="nb-pill bg-white px-2.5 py-1 text-xs font-extrabold"
+                      >
+                        ↺
+                      </button>
+                      <button
+                        onClick={() => setZoomedPanel(null)}
+                        className="nb-pill bg-[#FF5A5F] text-white px-3 py-1 text-xs font-extrabold ml-1"
+                      >
+                        ✕ Exit Zoom (Esc)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-extrabold">
+                      <span className="px-2 py-0.5 rounded bg-[#38BDF8] border border-[#18181B]">IF</span>
+                      <span className="px-2 py-0.5 rounded bg-[#FFD60A] border border-[#18181B]">ID</span>
+                      <span className="px-2 py-0.5 rounded bg-[#A78BFA] border border-[#18181B]">EX</span>
+                      {config.stageCount === 5 ? (
+                        <>
+                          <span className="px-2 py-0.5 rounded bg-[#34D399] border border-[#18181B]">MEM</span>
+                          <span className="px-2 py-0.5 rounded bg-[#2DD4BF] border border-[#18181B]">WB</span>
+                        </>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded bg-[#34D399] border border-[#18181B]">MEM/WB</span>
+                      )}
+                      <span className="px-2 py-0.5 rounded bg-[#FED7AA] border border-[#18181B]">STALL</span>
+                      <span className="px-2 py-0.5 rounded bg-[#FF5A5F] text-white border border-[#18181B]">
+                        FLUSH
+                      </span>
+                    </div>
+
+                    <span className="text-[11px] font-bold text-slate-600">
+                      Click blurred backdrop or press Esc to return
+                    </span>
+                  </div>
+
+                  {renderMatrixTable(activeTab === 'matrix', true)}
+                </div>
+              )}
+
+              {zoomedPanel === 'editor' && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="nb-badge bg-[#38BDF8] text-[#18181B] px-3 py-1 text-xs font-extrabold">
+                      ⤢ SPOTLIGHT VIEW · RISC ASSEMBLY CODE EDITOR
+                    </span>
+                    <button
+                      onClick={() => setZoomedPanel(null)}
+                      className="nb-pill bg-[#FF5A5F] text-white px-3 py-1 text-xs font-extrabold"
+                    >
+                      ✕ Exit Zoom (Esc)
+                    </button>
+                  </div>
+
+                  {renderCodeEditorBody(true)}
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <AnimatePresence>
         {midRunBlockModal && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+            className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
           >
             <motion.div
               initial={{ scale: 0.92, y: 12 }}
@@ -434,7 +787,7 @@ export function App() {
             initial={{ opacity: 0, y: -16, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -16, scale: 0.96 }}
-            className="fixed top-3 left-3 right-3 sm:left-auto sm:right-4 sm:top-4 z-50 sm:max-w-sm rounded-2xl border-[3px] border-[#18181B] bg-[#34D399] text-[#18181B] px-3.5 py-2.5 shadow-[5px_5px_0px_#18181B] flex items-start justify-between gap-3"
+            className="fixed top-3 left-3 right-3 sm:left-auto sm:right-4 sm:top-4 z-[60] sm:max-w-sm rounded-2xl border-[3px] border-[#18181B] bg-[#34D399] text-[#18181B] px-3.5 py-2.5 shadow-[5px_5px_0px_#18181B] flex items-start justify-between gap-3"
           >
             <div className="text-xs font-extrabold leading-snug">
               <span className="block text-[10px] uppercase tracking-wider mb-0.5">
@@ -576,8 +929,8 @@ export function App() {
               NEW HERE? START IN 10 SECONDS
             </span>
             <span className="font-bold text-[#18181B]">
-              Step with <strong>NEXT STEP ▷</strong>, or tap{' '}
-              <strong>✎ Edit / Paste Code</strong> at Cycle C01 to run custom RISC instructions!
+              Double-click the <strong>Execution Diagram</strong> or <strong>Code Editor</strong> anytime to
+              spotlight & zoom it!
             </span>
           </div>
 
@@ -712,7 +1065,11 @@ export function App() {
 
           <div
             data-tour-id="tour-execution-diagram"
-            className={`nb-card p-3 ${focusMode ? 'focus-spotlight' : ''}`}
+            onDoubleClick={() => setZoomedPanel('matrix')}
+            title="Double-click anywhere on this diagram to spotlight & zoom"
+            className={`nb-card p-3 cursor-zoom-in transition-shadow hover:shadow-[6px_6px_0px_#18181B] ${
+              focusMode ? 'focus-spotlight' : ''
+            }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <span className="text-xs font-extrabold uppercase">
@@ -732,9 +1089,19 @@ export function App() {
                 )}
                 <span className="px-1.5 py-0.5 rounded bg-[#FED7AA] border border-[#18181B]">STALL</span>
                 <span className="px-1.5 py-0.5 rounded bg-[#FF5A5F] text-white border border-[#18181B]">FLUSH</span>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setZoomedPanel('matrix');
+                  }}
+                  title="Maximize Execution Diagram in Center"
+                  className="ml-1 px-2 py-0.5 rounded-full bg-[#18181B] text-[#FFD60A] border border-[#18181B] cursor-pointer"
+                >
+                  ⤢ Zoom
+                </button>
               </div>
             </div>
-            {renderMatrixTable(false)}
+            {renderMatrixTable(false, false)}
           </div>
 
           <div data-tour-id="tour-stage-boxes" className={`nb-card p-3 ${getConditionSpotlightClass()}`}>
@@ -797,154 +1164,13 @@ export function App() {
             <>
               <div
                 data-tour-id="tour-code-editor"
-                className={`nb-card bg-[#18181B] text-white p-3 ${
+                onDoubleClick={() => setZoomedPanel('editor')}
+                title="Double-click anywhere on the Code Editor to spotlight & zoom"
+                className={`nb-card bg-[#18181B] text-white p-3 cursor-zoom-in transition-shadow hover:shadow-[6px_6px_0px_#FFD60A] ${
                   focusMode ? 'focus-spotlight' : ''
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 pb-1.5 mb-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-extrabold text-[#FFD60A]">
-                      {isEditingCode
-                        ? '✎ DRAFT MODE'
-                        : isPipelineMidRun
-                        ? '🔒 LOCKED (IN FLIGHT)'
-                        : '🔒 READY (C01)'}
-                    </span>
-
-                    {isEditingCode ? (
-                      <button
-                        onClick={() => void handleCommitAndLock()}
-                        className="nb-badge bg-[#34D399] text-[#18181B] px-2.5 py-0.5 text-[10px] font-extrabold cursor-pointer"
-                      >
-                        ✓ Lock & Run Pipeline
-                      </button>
-                    ) : (
-                      <button
-                        onClick={handleRequestEdit}
-                        className={`nb-badge px-2.5 py-0.5 text-[10px] font-extrabold cursor-pointer ${
-                          isPipelineMidRun
-                            ? 'bg-[#FF5A5F] text-white'
-                            : 'bg-[#FFFDF9] text-[#18181B]'
-                        }`}
-                      >
-                        {isPipelineMidRun ? '🔓 Unlock (Reset C01)' : '✎ Edit / Paste Code'}
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap gap-1">
-                    {presets.map((p, idx) => (
-                      <button
-                        key={p.id}
-                        onClick={() => {
-                          setIsEditingCode(false);
-                          void loadPreset(p);
-                        }}
-                        className="nb-badge bg-[#FFD60A] text-[#18181B] px-2 py-0.5 text-[10px] font-extrabold cursor-pointer"
-                      >
-                        Q{idx + 1}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {isEditingCode && (
-                  <div className="flex flex-wrap items-center gap-1 mb-2">
-                    <span className="text-[10px] text-slate-400 font-bold mr-1">Insert:</span>
-                    <button
-                      onClick={() => appendInstructionSnippet('ADD R3, R1, R2')}
-                      className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] mono text-[#38BDF8] cursor-pointer"
-                    >
-                      + ADD
-                    </button>
-                    <button
-                      onClick={() => appendInstructionSnippet('LW R1, 0(R2)')}
-                      className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] mono text-[#FFD60A] cursor-pointer"
-                    >
-                      + LW
-                    </button>
-                    <button
-                      onClick={() => appendInstructionSnippet('SUB R5, R3, R4')}
-                      className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] mono text-[#A78BFA] cursor-pointer"
-                    >
-                      + SUB
-                    </button>
-                    <button
-                      onClick={() => appendInstructionSnippet('BEQ R1, R0, TARGET\nTARGET:\nADD R6, R7, R8')}
-                      className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] mono text-[#34D399] cursor-pointer"
-                    >
-                      + BEQ
-                    </button>
-                    <button
-                      onClick={() => setDraftCode('')}
-                      className="px-2 py-0.5 rounded bg-red-950 hover:bg-red-900 border border-red-700 text-[10px] mono text-red-300 cursor-pointer ml-auto"
-                    >
-                      Clear
-                    </button>
-                  </div>
-                )}
-
-                {isEditingCode ? (
-                  <textarea
-                    value={draftCode}
-                    onChange={(e) => setDraftCode(e.target.value)}
-                    rows={8}
-                    spellCheck={false}
-                    placeholder="Type or paste any number of RISC instructions, then tap '✓ Lock & Run Pipeline'"
-                    className="w-full bg-[#111827] text-[#34D399] mono text-xs p-2 rounded-xl border border-[#FFD60A] focus:outline-none"
-                  />
-                ) : (
-                  <div
-                    onClick={handleRequestEdit}
-                    className={`max-h-[210px] overflow-y-auto rounded-xl border bg-[#111827] p-1.5 mono text-[11px] space-y-0.5 transition-colors ${
-                      isPipelineMidRun
-                        ? 'border-slate-700 cursor-not-allowed'
-                        : 'border-slate-700 hover:border-[#FFD60A] cursor-pointer'
-                    }`}
-                  >
-                    {sourceLines.map((line, i) => {
-                      const lineNum = i + 1;
-                      const activeInfo = activeStageByLine.get(lineNum);
-                      const isComment = line.trim().startsWith(';') || line.trim().startsWith('//');
-
-                      return (
-                        <div
-                          key={lineNum}
-                          className={`flex items-center justify-between gap-2 px-2 py-0.5 rounded transition-all ${
-                            activeInfo
-                              ? 'bg-[#1E293B] border-l-4 border-[#FFD60A] text-white font-bold'
-                              : isComment
-                              ? 'text-slate-500 italic'
-                              : 'text-slate-300'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 truncate">
-                            <span className="text-[10px] text-slate-500 w-3.5 text-right select-none">
-                              {lineNum}
-                            </span>
-                            <span className="truncate">{line || ' '}</span>
-                          </div>
-
-                          {activeInfo && (
-                            <span
-                              className={`shrink-0 px-1.5 py-0.2 rounded text-[10px] font-extrabold ${getStageBadgeStyle(
-                                activeInfo.stage
-                              )}`}
-                            >
-                              {activeInfo.instId} → {activeInfo.stage}
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {simulation.parseErrors.length > 0 && (
-                  <div className="mt-1.5 p-2 rounded-xl bg-red-950/90 border border-[#FF5A5F] text-xs text-[#FCA5A5] font-bold">
-                    ⚠️ Syntax Error: {simulation.parseErrors[0]}
-                  </div>
-                )}
+                {renderCodeEditorBody(false)}
               </div>
 
               <div className={`nb-card p-3 space-y-2.5 ${getRegisterSpotlightClass()}`}>
@@ -1102,9 +1328,24 @@ export function App() {
           )}
 
           {activeTab === 'matrix' && (
-            <div className="nb-card p-3 sm:p-4 overflow-x-auto">
-              <h3 className="font-extrabold text-sm sm:text-base mb-2">Complete Generated Pipeline Matrix</h3>
-              {renderMatrixTable(true)}
+            <div
+              onDoubleClick={() => setZoomedPanel('matrix')}
+              title="Double-click anywhere on this matrix to spotlight & zoom"
+              className="nb-card p-3 sm:p-4 overflow-x-auto cursor-zoom-in"
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <h3 className="font-extrabold text-sm sm:text-base">Complete Generated Pipeline Matrix</h3>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setZoomedPanel('matrix');
+                  }}
+                  className="nb-pill bg-[#FFD60A] px-2.5 py-0.5 text-xs font-extrabold cursor-pointer"
+                >
+                  ⤢ Zoom Matrix
+                </button>
+              </div>
+              {renderMatrixTable(true, false)}
             </div>
           )}
 
