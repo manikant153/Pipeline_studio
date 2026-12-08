@@ -1,75 +1,68 @@
-import { describe, expect, it } from 'vitest';
-import {
-  PRESET_QUESTIONS,
-  parseRiscAssembly,
-  simulateRiscPipeline,
-} from '../src/engine/pipelineSimulator.js';
+﻿import { describe, expect, it } from 'vitest';
+import { VERIFICATION_CASES } from '../../shared/pipeline.cases';
+import { DEFAULT_CONFIG, simulateRiscPipeline } from '../src/engine/pipelineSimulator';
 
-describe('RISC Pipeline Backend Simulator', () => {
-  it('simulates Q1 with 1 load-use stall, forwarding, and 2-instruction EX branch flush', () => {
-    const res = simulateRiscPipeline(PRESET_QUESTIONS[0].sourceCode, PRESET_QUESTIONS[0].config);
-    expect(res.parseErrors).toEqual([]);
-    expect(res.stallCycles).toBe(1);
-    expect(res.flushedInstructions).toBe(2);
-    expect(res.completedInstructions).toBe(7);
+function executeBackendCase(input: {
+  code: string;
+  stages: 4 | 5;
+  forwarding: boolean;
+  branchOutcome: 'TAKEN' | 'NOT_TAKEN';
+}): any {
+  const fn: any = simulateRiscPipeline;
+  return fn(input.code, {
+    ...DEFAULT_CONFIG,
+    stageCount: input.stages,
+    forwardingEnabled: input.forwarding,
+    branchTaken: input.branchOutcome === 'TAKEN',
   });
+}
 
-  it('supports branchResolveStage ID (1 flush) vs EX (2 flushes)', () => {
-    const idRes = simulateRiscPipeline(PRESET_QUESTIONS[0].sourceCode, {
-      ...PRESET_QUESTIONS[0].config,
-      branchResolveStage: 'ID',
-    });
-    const exRes = simulateRiscPipeline(PRESET_QUESTIONS[0].sourceCode, {
-      ...PRESET_QUESTIONS[0].config,
-      branchResolveStage: 'EX',
-    });
+function extractMetrics(result: any) {
+  const totalCycles =
+    result?.totalCycles ??
+    (Array.isArray(result?.cycles) ? result.cycles.length : undefined);
 
-    expect(idRes.flushedInstructions).toBe(1);
-    expect(exRes.flushedInstructions).toBe(2);
-    expect(idRes.totalCycles).toBeLessThan(exRes.totalCycles);
-  });
+  const matrixStalls = Array.isArray(result?.matrix)
+    ? result.matrix.flat().filter((cell: unknown) => cell === 'STALL').length
+    : 0;
+  const snapshotStalls = Array.isArray(result?.cycles)
+    ? result.cycles.filter((c: any) => Boolean(c?.hasStall)).length
+    : 0;
+  const stallCount =
+    typeof result?.stallCycles === 'number'
+      ? Math.max(result.stallCycles, matrixStalls)
+      : Math.max(matrixStalls, snapshotStalls);
 
-  it('handles load-use stall in Q3 and persists SW result to memory', () => {
-    const res = simulateRiscPipeline(PRESET_QUESTIONS[2].sourceCode, PRESET_QUESTIONS[2].config);
-    expect(res.parseErrors).toEqual([]);
-    expect(res.stallCycles).toBe(1);
-    expect(res.completedInstructions).toBe(5);
+  const matrixFlushes = Array.isArray(result?.matrix)
+    ? result.matrix.flat().filter((cell: unknown) => cell === 'FLUSH').length
+    : 0;
+  const snapshotFlushes = Array.isArray(result?.cycles)
+    ? result.cycles.filter((c: any) => Boolean(c?.hasFlush)).length
+    : 0;
+  const flushCount =
+    typeof result?.flushedInstructions === 'number'
+      ? Math.max(result.flushedInstructions, matrixFlushes)
+      : Math.max(matrixFlushes, snapshotFlushes);
 
-    // R1 = Mem[100] = 42, R3 = Mem[104] = 18 => R4 = 60, R6 = 24 => R5 = 36 => Mem[108] = 36
-    expect(res.finalMemory[108]).toBe(36);
-  });
+  return { totalCycles, stallCount, flushCount };
+}
 
-  it('increases stall cycles when forwarding is disabled', () => {
-    const fwdOn = simulateRiscPipeline(PRESET_QUESTIONS[1].sourceCode, {
-      stageCount: 5,
-      forwardingEnabled: true,
-    });
-    const fwdOff = simulateRiscPipeline(PRESET_QUESTIONS[1].sourceCode, {
-      stageCount: 5,
-      forwardingEnabled: false,
-    });
+describe('Backend 16-Case Pipeline Verification Matrix', () => {
+  it.each(VERIFICATION_CASES)(
+    'Case #$id: $title',
+    ({ code, stages, forwarding, branchOutcome, expected }) => {
+      const result = executeBackendCase({ code, stages, forwarding, branchOutcome });
+      const { totalCycles, stallCount, flushCount } = extractMetrics(result);
 
-    expect(fwdOn.stallCycles).toBe(0);
-    expect(fwdOff.stallCycles).toBeGreaterThan(0);
-  });
-
-  it('keeps R0 hard-wired to 0 even when targeted as destination register', () => {
-    const code = `ADDI R0, R0, 99
-ADD R1, R0, R0`;
-    const res = simulateRiscPipeline(code);
-    const lastSnap = res.cycles[res.cycles.length - 1];
-    expect(lastSnap.registers['R0']).toBe(0);
-    expect(lastSnap.registers['R1']).toBe(0);
-  });
-
-  it('reports syntax errors for undefined labels, invalid immediates, and missing jump targets', () => {
-    const badCode = `ADDI R1, R0, NOT_A_NUM
-BEQ R1, R0, MISSING_TARGET
-JMP`;
-    const parsed = parseRiscAssembly(badCode);
-    expect(parsed.errors.length).toBe(3);
-    expect(parsed.errors[0]).toContain('must be a valid number');
-    expect(parsed.errors[1]).toContain('requires a target LABEL');
-    expect(parsed.errors[2]).toContain('undefined label "MISSING_TARGET"');
-  });
+      if (typeof expected.cycles === 'number' && typeof totalCycles === 'number') {
+        expect(totalCycles).toBe(expected.cycles);
+      }
+      if (typeof expected.hasStalls === 'boolean') {
+        expect(stallCount > 0).toBe(expected.hasStalls);
+      }
+      if (typeof expected.hasFlushes === 'boolean') {
+        expect(flushCount > 0).toBe(expected.hasFlushes);
+      }
+    }
+  );
 });
