@@ -85,6 +85,31 @@ function normalizeReg(token: string): string {
   return token.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 }
 
+function parseMemoryOperand(
+  tokens: string[],
+  startIdx: number
+): { baseReg: string; imm: number } | null {
+  const memOperand = tokens[startIdx];
+  if (!memOperand) return null;
+
+  const parenMatch = memOperand.match(/^(-?\d+)?\(([^)]+)\)$/);
+  if (parenMatch) {
+    const imm = parenMatch[1] !== undefined ? Number(parenMatch[1]) : 0;
+    const baseReg = normalizeReg(parenMatch[2]);
+    if (Number.isNaN(imm) || !baseReg) return null;
+    return { baseReg, imm };
+  }
+
+  if (tokens[startIdx + 1] !== undefined) {
+    const baseReg = normalizeReg(memOperand);
+    const imm = Number(tokens[startIdx + 1]);
+    if (!baseReg || Number.isNaN(imm)) return null;
+    return { baseReg, imm };
+  }
+
+  return null;
+}
+
 export function parseRiscAssembly(sourceCode: string): {
   instructions: ParsedInstruction[];
   labelToIndex: Map<string, number>;
@@ -105,10 +130,16 @@ export function parseRiscAssembly(sourceCode: string): {
     if (rest.includes(':')) {
       const parts = rest.split(':');
       const lbl = parts[0].trim().toUpperCase();
-      if (lbl) {
-        pendingLabel = lbl;
-        labelToIndex.set(lbl, instructions.length);
+      if (!lbl || !/^[A-Z_][A-Z0-9_]*$/.test(lbl)) {
+        errors.push(`Line ${lineNum}: Invalid label "${parts[0].trim()}"`);
+        return;
       }
+      if (labelToIndex.has(lbl)) {
+        errors.push(`Line ${lineNum}: Duplicate label "${lbl}"`);
+        return;
+      }
+      pendingLabel = lbl;
+      labelToIndex.set(lbl, instructions.length);
       rest = parts.slice(1).join(':').trim();
       if (!rest) return;
     }
@@ -160,6 +191,11 @@ export function parseRiscAssembly(sourceCode: string): {
         errors.push(`Line ${lineNum}: ${opcode} requires Rd, Rs, Imm (e.g., ${opcode} R1, R0, 10)`);
         return;
       }
+      const imm = Number(tokens[3]);
+      if (Number.isNaN(imm)) {
+        errors.push(`Line ${lineNum}: ${opcode} immediate "${tokens[3]}" must be a valid number`);
+        return;
+      }
       instructions.push({
         id,
         lineNumber: lineNum,
@@ -169,7 +205,7 @@ export function parseRiscAssembly(sourceCode: string): {
         category: 'ALUI',
         destReg: normalizeReg(tokens[1]),
         srcRegs: [normalizeReg(tokens[2])],
-        imm: Number(tokens[3]) || 0,
+        imm,
       });
       return;
     }
@@ -180,10 +216,11 @@ export function parseRiscAssembly(sourceCode: string): {
         return;
       }
       const destReg = normalizeReg(tokens[1]);
-      const memOperand = tokens[2];
-      const match = memOperand.match(/^(-?\d+)\(([^)]+)\)$/);
-      const baseReg = match ? normalizeReg(match[2]) : normalizeReg(tokens[3] ?? memOperand);
-      const imm = match ? Number(match[1]) : 0;
+      const parsedMem = parseMemoryOperand(tokens, 2);
+      if (!destReg || !parsedMem) {
+        errors.push(`Line ${lineNum}: Invalid memory operand in "${rest}" (expected e.g. 0(R2))`);
+        return;
+      }
 
       instructions.push({
         id,
@@ -193,8 +230,8 @@ export function parseRiscAssembly(sourceCode: string): {
         opcode,
         category: 'LOAD',
         destReg,
-        srcRegs: baseReg ? [baseReg] : [],
-        imm,
+        srcRegs: [parsedMem.baseReg],
+        imm: parsedMem.imm,
       });
       return;
     }
@@ -205,10 +242,11 @@ export function parseRiscAssembly(sourceCode: string): {
         return;
       }
       const valReg = normalizeReg(tokens[1]);
-      const memOperand = tokens[2];
-      const match = memOperand.match(/^(-?\d+)\(([^)]+)\)$/);
-      const baseReg = match ? normalizeReg(match[2]) : normalizeReg(tokens[3] ?? memOperand);
-      const imm = match ? Number(match[1]) : 0;
+      const parsedMem = parseMemoryOperand(tokens, 2);
+      if (!valReg || !parsedMem) {
+        errors.push(`Line ${lineNum}: Invalid memory operand in "${rest}" (expected e.g. 8(R2))`);
+        return;
+      }
 
       instructions.push({
         id,
@@ -218,8 +256,8 @@ export function parseRiscAssembly(sourceCode: string): {
         opcode,
         category: 'STORE',
         destReg: null,
-        srcRegs: [valReg, ...(baseReg ? [baseReg] : [])],
-        imm,
+        srcRegs: [valReg, parsedMem.baseReg],
+        imm: parsedMem.imm,
       });
       return;
     }
@@ -244,6 +282,10 @@ export function parseRiscAssembly(sourceCode: string): {
     }
 
     if (['J', 'JMP'].includes(opcode)) {
+      if (tokens.length < 2 || !tokens[1].trim()) {
+        errors.push(`Line ${lineNum}: ${opcode} requires a target LABEL`);
+        return;
+      }
       instructions.push({
         id,
         lineNumber: lineNum,
@@ -253,13 +295,23 @@ export function parseRiscAssembly(sourceCode: string): {
         category: 'JUMP',
         destReg: null,
         srcRegs: [],
-        targetLabel: (tokens[1] ?? '').toUpperCase(),
+        targetLabel: tokens[1].toUpperCase(),
       });
       return;
     }
 
     errors.push(`Line ${lineNum}: Unsupported instruction "${opcode}"`);
   });
+
+  for (const inst of instructions) {
+    if ((inst.category === 'BRANCH' || inst.category === 'JUMP') && inst.targetLabel) {
+      if (!labelToIndex.has(inst.targetLabel)) {
+        errors.push(
+          `Line ${inst.lineNumber}: ${inst.opcode} references undefined label "${inst.targetLabel}"`
+        );
+      }
+    }
+  }
 
   return { instructions, labelToIndex, errors };
 }
@@ -324,25 +376,43 @@ function createInitialRegisters(): Record<string, number> {
   for (let i = 0; i <= 21; i++) {
     regs[`R${i}`] = i === 0 ? 0 : i * 4;
   }
-  regs['R2'] = 100; // Base memory pointer
+  regs['R2'] = 100;
   return regs;
+}
+
+function serializeMemory(memory: Map<number, number>): Record<number, number> {
+  const out: Record<number, number> = {};
+  const sortedAddrs = Array.from(memory.keys()).sort((a, b) => a - b);
+  for (const addr of sortedAddrs) {
+    out[addr] = memory.get(addr)!;
+  }
+  return out;
 }
 
 function executeInstructionEffect(
   inst: ParsedInstruction,
   regs: Record<string, number>,
   memory: Map<number, number>
-): { reg: string; oldVal: number; newVal: number; byInst: string } | null {
+): {
+  updatedReg: CycleSnapshot['updatedReg'];
+  updatedMem: CycleSnapshot['updatedMem'];
+} {
   const getVal = (r: string) => (r === 'R0' || r === 'X0' ? 0 : regs[r] ?? 0);
 
   if (inst.category === 'STORE') {
     const val = getVal(inst.srcRegs[0]);
     const addr = getVal(inst.srcRegs[1]) + (inst.imm ?? 0);
+    const oldVal = memory.has(addr) ? memory.get(addr)! : null;
     memory.set(addr, val);
-    return null;
+    return {
+      updatedReg: null,
+      updatedMem: { addr, oldVal, newVal: val, byInst: inst.id },
+    };
   }
 
-  if (!inst.destReg || inst.destReg === 'R0' || inst.destReg === 'X0') return null;
+  if (!inst.destReg || inst.destReg === 'R0' || inst.destReg === 'X0') {
+    return { updatedReg: null, updatedMem: null };
+  }
 
   const oldVal = getVal(inst.destReg);
   let newVal = oldVal;
@@ -371,7 +441,10 @@ function executeInstructionEffect(
   }
 
   regs[inst.destReg] = newVal;
-  return { reg: inst.destReg, oldVal, newVal, byInst: inst.id };
+  return {
+    updatedReg: { reg: inst.destReg, oldVal, newVal, byInst: inst.id },
+    updatedMem: null,
+  };
 }
 
 export function simulateRiscPipeline(
@@ -390,6 +463,7 @@ export function simulateRiscPipeline(
       dependencies: [],
       matrix: [],
       cycles: [],
+      finalMemory: { 100: 42, 104: 18, 108: 99 },
       totalCycles: 0,
       completedInstructions: 0,
       flushedInstructions: 0,
@@ -400,7 +474,9 @@ export function simulateRiscPipeline(
   }
 
   const N = instructions.length;
-  const maxStageNum = config.stageCount; // 4: IF(1), ID(2), EX(3), MEM/WB(4) | 5: IF(1), ID(2), EX(3), MEM(4), WB(5)
+  const maxStageNum = config.stageCount;
+  const resolveStageNum = config.branchResolveStage === 'ID' ? 2 : 3;
+
   const stageNumberToLabel = (s: number): PipelineStage => {
     if (s === 1) return 'IF';
     if (s === 2) return 'ID';
@@ -411,10 +487,11 @@ export function simulateRiscPipeline(
 
   interface ActiveSlot {
     instIdx: number;
-    stageNum: number; // 1..maxStageNum
+    stageNum: number;
   }
 
   let activeSlots: ActiveSlot[] = [];
+  let prevCycleEndSlots: ActiveSlot[] = [];
   let pc = 0;
   let completedCount = 0;
   let flushedCount = 0;
@@ -440,11 +517,11 @@ export function simulateRiscPipeline(
     let hasStall = false;
     let hasFlush = false;
     const flushedIds: string[] = [];
-    let activeForwarding: ForwardingEvent | null = null;
+    const forwardingEvents: ForwardingEvent[] = [];
     let updatedReg: CycleSnapshot['updatedReg'] = null;
+    let updatedMem: CycleSnapshot['updatedMem'] = null;
     let fetchingLabel = 'IDLE';
 
-    // 1. Retire instructions that finished final stage on previous cycle
     const nextSlots: ActiveSlot[] = [];
     for (const slot of activeSlots) {
       if (slot.stageNum < maxStageNum) {
@@ -452,51 +529,62 @@ export function simulateRiscPipeline(
       }
     }
 
-    // Sort oldest instruction first (highest stageNum)
+    const stageBeforeStep = new Map<number, number>(
+      nextSlots.map((s) => [s.instIdx, s.stageNum])
+    );
+
     nextSlots.sort((a, b) => b.stageNum - a.stageNum);
 
-    // Check if an instruction currently in EX (stage 3) is a TAKEN branch resolving at end of EX
-    const branchInEx = nextSlots.find((s) => {
+    const resolvedBranch = nextSlots.find((s) => {
       const inst = instructions[s.instIdx];
+      const isControl = inst.category === 'BRANCH' || inst.category === 'JUMP';
+      const isTaken = inst.category === 'JUMP' || config.branchTaken;
+      const targetIdx = inst.targetLabel ? labelToIndex.get(inst.targetLabel) : undefined;
       return (
-        s.stageNum === 3 &&
-        (inst.category === 'BRANCH' || inst.category === 'JUMP') &&
-        (inst.category === 'JUMP' || config.branchTaken)
+        s.stageNum === resolveStageNum &&
+        isControl &&
+        isTaken &&
+        targetIdx !== undefined &&
+        branchJumpCount < 3
       );
     });
 
-    // Advance instructions from oldest to youngest
     let blockedAtStage2 = false;
 
     for (const slot of nextSlots) {
       const inst = instructions[slot.instIdx];
+      const prevStage = stageBeforeStep.get(slot.instIdx) ?? slot.stageNum;
 
-      // If branch was in EX last cycle and taken, squash younger instructions in IF (1) and ID (2)
-      if (branchInEx && slot.instIdx > branchInEx.instIdx && slot.stageNum <= 2) {
+      if (
+        resolvedBranch &&
+        slot.instIdx > resolvedBranch.instIdx &&
+        prevStage < resolveStageNum
+      ) {
         col[slot.instIdx] = 'FLUSH';
         flushedIds.push(inst.id);
         flushedCount++;
         hasFlush = true;
-        slot.stageNum = maxStageNum + 1; // mark squashed
+        slot.stageNum = maxStageNum + 1;
         continue;
       }
 
-      // Check hazard when moving from ID (2) -> EX (3)
-      if (slot.stageNum === 2) {
-        const olderSlots = nextSlots.filter((o) => o.stageNum > 2 && o.stageNum <= maxStageNum);
+      if (prevStage === 2) {
+        const olderSlots = nextSlots.filter((o) => {
+          const oPrev = stageBeforeStep.get(o.instIdx) ?? o.stageNum;
+          return oPrev > 2 && oPrev <= maxStageNum;
+        });
         let mustStall = false;
 
         for (const older of olderSlots) {
+          const oPrev = stageBeforeStep.get(older.instIdx) ?? older.stageNum;
           const prod = instructions[older.instIdx];
           if (!prod.destReg || prod.destReg === 'R0' || prod.destReg === 'X0') continue;
           if (!inst.srcRegs.includes(prod.destReg)) continue;
 
           if (!config.forwardingEnabled) {
-            // Without forwarding, stall until producer finishes WB
-            if (older.stageNum < maxStageNum) mustStall = true;
+            if (oPrev < maxStageNum) mustStall = true;
           } else {
-            // With forwarding: Load-Use requires 1 stall while LOAD is in EX (stage 3 -> moving to 4)
-            if (prod.category === 'LOAD' && older.stageNum === 3) {
+            if (prod.category === 'LOAD' && oPrev === 3) {
               mustStall = true;
             }
           }
@@ -515,8 +603,7 @@ export function simulateRiscPipeline(
         }
       }
 
-      // If stage 2 stalled, stage 1 (IF) is also frozen in stall/hold
-      if (slot.stageNum === 1 && blockedAtStage2) {
+      if (prevStage === 1 && blockedAtStage2) {
         col[slot.instIdx] = 'STALL';
         signals.push({
           tag: 'IF FREEZE',
@@ -526,44 +613,91 @@ export function simulateRiscPipeline(
         continue;
       }
 
-      // Normal 1-stage advancement
       slot.stageNum += 1;
       const stageLabel = stageNumberToLabel(slot.stageNum);
       col[slot.instIdx] = stageLabel;
 
-      // Detect active forwarding when entering EX (stage 3)
       if (slot.stageNum === 3 && config.forwardingEnabled) {
-        const producers = nextSlots.filter((o) => o.stageNum === 4 || o.stageNum === 5);
-        for (const prodSlot of producers) {
+        const matchedRegs = new Set<string>();
+
+        const activeProducers = nextSlots.filter((o) => {
+          const oPrev = stageBeforeStep.get(o.instIdx) ?? o.stageNum;
+          return oPrev === 3 || oPrev === 4;
+        });
+
+        for (const prodSlot of activeProducers) {
+          const oPrev = stageBeforeStep.get(prodSlot.instIdx) ?? prodSlot.stageNum;
           const prod = instructions[prodSlot.instIdx];
-          if (prod.destReg && inst.srcRegs.includes(prod.destReg)) {
-            const path = prodSlot.stageNum === 4 && prod.category !== 'LOAD' ? 'EX->EX' : 'MEM->EX';
-            activeForwarding = {
+          if (
+            prodSlot.instIdx < slot.instIdx &&
+            prod.destReg &&
+            prod.destReg !== 'R0' &&
+            prod.destReg !== 'X0' &&
+            inst.srcRegs.includes(prod.destReg) &&
+            !matchedRegs.has(prod.destReg)
+          ) {
+            matchedRegs.add(prod.destReg);
+            const path = oPrev === 3 && prod.category !== 'LOAD' ? 'EX->EX' : 'MEM->EX';
+            const evt: ForwardingEvent = {
               fromInst: prod.id,
               toInst: inst.id,
               reg: prod.destReg,
               path,
             };
+            forwardingEvents.push(evt);
             signals.push({
               tag: `FWD ${path}`,
               color: '#34D399',
               text: `${prod.id} forwards ${prod.destReg} via ${path} bypass into ${inst.id}'s EX stage.`,
             });
-            break;
+          }
+        }
+
+        const prevMemProducers = prevCycleEndSlots.filter((o) => o.stageNum === 4);
+        for (const prodSlot of prevMemProducers) {
+          const prod = instructions[prodSlot.instIdx];
+          if (
+            prodSlot.instIdx < slot.instIdx &&
+            prod.destReg &&
+            prod.destReg !== 'R0' &&
+            prod.destReg !== 'X0' &&
+            inst.srcRegs.includes(prod.destReg) &&
+            !matchedRegs.has(prod.destReg)
+          ) {
+            matchedRegs.add(prod.destReg);
+            const evt: ForwardingEvent = {
+              fromInst: prod.id,
+              toInst: inst.id,
+              reg: prod.destReg,
+              path: 'MEM->EX',
+            };
+            forwardingEvents.push(evt);
+            signals.push({
+              tag: 'FWD MEM->EX',
+              color: '#34D399',
+              text: `${prod.id} forwards ${prod.destReg} via MEM->EX bypass into ${inst.id}'s EX stage.`,
+            });
           }
         }
       }
 
-      // Update live register file when reaching final writeback stage (MEM/WB in 4-stage, WB in 5-stage)
       if (slot.stageNum === maxStageNum) {
         completedCount++;
         const effect = executeInstructionEffect(inst, registers, memory);
-        if (effect) {
-          updatedReg = effect;
+        if (effect.updatedReg) {
+          updatedReg = effect.updatedReg;
           signals.push({
-            tag: `WB ${effect.reg}`,
+            tag: `WB ${effect.updatedReg.reg}`,
             color: '#34D399',
-            text: `${inst.id} writes ${effect.reg} = ${effect.newVal} (was ${effect.oldVal}).`,
+            text: `${inst.id} writes ${effect.updatedReg.reg} = ${effect.updatedReg.newVal} (was ${effect.updatedReg.oldVal}).`,
+          });
+        }
+        if (effect.updatedMem) {
+          updatedMem = effect.updatedMem;
+          signals.push({
+            tag: `MEM[${effect.updatedMem.addr}]`,
+            color: '#A78BFA',
+            text: `${inst.id} stores ${effect.updatedMem.newVal} into Mem[${effect.updatedMem.addr}].`,
           });
         }
       }
@@ -571,22 +705,20 @@ export function simulateRiscPipeline(
 
     if (hasStall) stallCycles++;
 
-    // Handle branch redirect if branch was in EX last cycle
-    if (branchInEx) {
-      const bInst = instructions[branchInEx.instIdx];
-      const targetIdx = bInst.targetLabel ? labelToIndex.get(bInst.targetLabel) : undefined;
-      if (targetIdx !== undefined && branchJumpCount < 3) {
-        branchJumpCount++;
-        pc = targetIdx;
-        signals.unshift({
-          tag: 'BRANCH TAKEN',
-          color: '#FF5A5F',
-          text: `${bInst.id} (${bInst.opcode}) jumps to ${bInst.targetLabel}; squashed ${flushedIds.join(', ')}.`,
-        });
-      }
+    if (resolvedBranch) {
+      const bInst = instructions[resolvedBranch.instIdx];
+      const targetIdx = labelToIndex.get(bInst.targetLabel!)!;
+      branchJumpCount++;
+      pc = targetIdx;
+      signals.unshift({
+        tag: 'BRANCH TAKEN',
+        color: '#FF5A5F',
+        text: `${bInst.id} (${bInst.opcode}) resolved in ${config.branchResolveStage} and jumps to ${bInst.targetLabel}${
+          flushedIds.length ? `; squashed ${flushedIds.join(', ')}` : ''
+        }.`,
+      });
     }
 
-    // Fetch next instruction into IF (stage 1) if not stalled
     const cleanedSlots = nextSlots.filter((s) => s.stageNum <= maxStageNum);
     if (!blockedAtStage2 && pc < N) {
       const fetchedInst = instructions[pc];
@@ -603,10 +735,12 @@ export function simulateRiscPipeline(
       fetchingLabel = 'DONE';
     }
 
+    prevCycleEndSlots = nextSlots
+      .filter((s) => s.stageNum >= 1 && s.stageNum <= maxStageNum)
+      .map((s) => ({ ...s }));
     activeSlots = cleanedSlots;
     rawCols.push(col);
 
-    // Build stage occupancy map
     const stageOccupants = { IF: 'IDLE', ID: 'IDLE', EX: 'IDLE', MEM: 'IDLE', WB: 'IDLE' };
     for (const s of activeSlots) {
       const instId = instructions[s.instIdx].id;
@@ -617,26 +751,33 @@ export function simulateRiscPipeline(
       else if (s.stageNum === 5) stageOccupants.WB = instId;
     }
 
+    const activeForwarding = forwardingEvents[0] ?? null;
+
     let badge = `CYCLE ${cycle} · PIPELINE FLOW`;
     let badgeColor = '#38BDF8';
     let headline =
       fetchingLabel !== 'DONE' && fetchingLabel !== 'IDLE'
         ? `${fetchingLabel} fetched into IF; active instructions shift right.`
         : 'Draining remaining instructions through final pipeline stages.';
-    let explanation = signals.map((s) => s.text).join(' ');
+    const explanation = signals.map((s) => s.text).join(' ');
 
-    if (hasFlush) {
+    if (hasFlush || resolvedBranch) {
       badge = `CYCLE ${cycle} · BRANCH FLUSH`;
       badgeColor = '#FF5A5F';
-      headline = `Branch Taken! Flushed ${flushedIds.join(', ')} and fetched target.`;
+      headline = flushedIds.length
+        ? `Branch Taken (${config.branchResolveStage})! Flushed ${flushedIds.join(', ')} and fetched target.`
+        : `Branch Taken (${config.branchResolveStage})! Fetched target instruction.`;
     } else if (hasStall) {
       badge = `CYCLE ${cycle} · STALL GAP`;
       badgeColor = '#FED7AA';
-      headline = `Load-Use Hazard: 1-cycle stall bubble inserted before EX.`;
-    } else if (activeForwarding) {
-      badge = `CYCLE ${cycle} · ${activeForwarding.path} BYPASS`;
+      headline = `Data Hazard: 1-cycle stall bubble inserted before EX.`;
+    } else if (forwardingEvents.length > 0) {
+      badge = `CYCLE ${cycle} · ${activeForwarding!.path} BYPASS`;
       badgeColor = '#34D399';
-      headline = `${activeForwarding.path} forwards ${activeForwarding.reg} from ${activeForwarding.fromInst} to ${activeForwarding.toInst} (0 stalls).`;
+      headline =
+        forwardingEvents
+          .map((f) => `${f.path} forwards ${f.reg} (${f.fromInst} → ${f.toInst})`)
+          .join(' & ') + ' (0 stalls).';
     }
 
     cycles.push({
@@ -649,17 +790,19 @@ export function simulateRiscPipeline(
       fetchingLabel,
       completedCount,
       hasStall,
-      hasFlush,
+      hasFlush: hasFlush || Boolean(resolvedBranch),
       flushedIds,
       activeForwarding,
+      forwardingEvents,
       stageOccupants,
       registers: { ...registers },
+      memory: serializeMemory(memory),
       updatedReg,
+      updatedMem,
       signals,
     });
   }
 
-  // Transpose rawCols (cycles x instructions) into matrix (instructions x cycles)
   const totalCycles = rawCols.length;
   const matrix: PipelineStage[][] = Array.from({ length: N }, (_, rIdx) =>
     Array.from({ length: totalCycles }, (_, cIdx) => rawCols[cIdx][rIdx] ?? '')
@@ -675,6 +818,7 @@ export function simulateRiscPipeline(
     dependencies,
     matrix,
     cycles,
+    finalMemory: serializeMemory(memory),
     totalCycles,
     completedInstructions: completedCount,
     flushedInstructions: flushedCount,

@@ -68,6 +68,7 @@ export interface CycleSnapshot {
   hasFlush: boolean;
   flushedIds: string[];
   activeForwarding: ForwardingEvent | null;
+  forwardingEvents: ForwardingEvent[];
   stageOccupants: {
     IF: string;
     ID: string;
@@ -76,7 +77,9 @@ export interface CycleSnapshot {
     WB: string;
   };
   registers: Record<string, number>;
+  memory: Record<number, number>;
   updatedReg: { reg: string; oldVal: number; newVal: number; byInst: string } | null;
+  updatedMem: { addr: number; oldVal: number | null; newVal: number; byInst: string } | null;
   signals: CycleSignal[];
 }
 
@@ -87,6 +90,7 @@ export interface PipelineSimulationResult {
   dependencies: DependencyEdge[];
   matrix: PipelineStage[][];
   cycles: CycleSnapshot[];
+  finalMemory: Record<number, number>;
   totalCycles: number;
   completedInstructions: number;
   flushedInstructions: number;

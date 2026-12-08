@@ -5,7 +5,8 @@ import {
 } from '../../../shared/pipeline.contract';
 import { localSimulateFallback, LOCAL_PRESETS } from './localFallbackEngine';
 
-const API_BASE = '/api/pipeline';
+const RAW_API_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '');
+const API_BASE = `${RAW_API_URL}/api/pipeline`;
 
 export async function fetchSimulationFromBackend(
   sourceCode: string,

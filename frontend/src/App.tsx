@@ -112,7 +112,7 @@ export function App() {
       `=== RISC PIPELINE STUDIO LAB REPORT ===`,
       `Architecture: ${config.stageCount}-Stage RISC | Forwarding: ${
         config.forwardingEnabled ? 'ON' : 'OFF'
-      } | Branch: ${config.branchTaken ? 'TAKEN' : 'NOT TAKEN'}`,
+      } | Branch: ${config.branchTaken ? 'TAKEN' : 'NOT TAKEN'} (${config.branchResolveStage})`,
       `Instructions: ${simulation.instructions.length} | Total Cycles: ${simulation.totalCycles} | Effective CPI: ${simulation.effectiveCPI} | Time: ${simulation.totalTimeNs} ns`,
       `RAW Dependencies: ${simulation.dependencies.length} | Flushed Insts: ${simulation.flushedInstructions}`,
       `--- ASSEMBLY CODE ---`,
@@ -140,10 +140,14 @@ export function App() {
     });
   }
 
+  const activeForwardingList =
+    snap?.forwardingEvents ?? (snap?.activeForwarding ? [snap.activeForwarding] : []);
+
   const activeDependencies = simulation.dependencies.filter((d) => {
     if (!snap) return false;
-    const isFwdNow =
-      snap.activeForwarding?.fromInst === d.fromId || snap.activeForwarding?.toInst === d.toId;
+    const isFwdNow = activeForwardingList.some(
+      (f) => f.fromInst === d.fromId && f.toInst === d.toId
+    );
     const isStallNow =
       snap.hasStall && (snap.stageOccupants.ID === d.toId || snap.stageOccupants.MEM === d.fromId);
     const isProducerInFlight =
@@ -158,21 +162,21 @@ export function App() {
   });
 
   const hasSpecialConditionNow = Boolean(
-    snap?.hasStall || snap?.activeForwarding || snap?.hasFlush || activeDependencies.length > 0
+    snap?.hasStall || activeForwardingList.length > 0 || snap?.hasFlush || activeDependencies.length > 0
   );
 
   const getConditionSpotlightClass = () => {
     if (!focusMode) return '';
     if (snap?.hasFlush) return 'focus-hazard-flush';
     if (snap?.hasStall) return 'focus-hazard-stall';
-    if (snap?.activeForwarding) return 'focus-hazard-fwd';
+    if (activeForwardingList.length > 0) return 'focus-hazard-fwd';
     if (activeDependencies.length > 0) return 'focus-spotlight';
     return 'focus-muted';
   };
 
   const getRegisterSpotlightClass = () => {
     if (!focusMode) return '';
-    if (snap?.updatedReg) return 'focus-hazard-fwd';
+    if (snap?.updatedReg || snap?.updatedMem) return 'focus-hazard-fwd';
     return 'focus-muted';
   };
 
@@ -330,7 +334,16 @@ export function App() {
         ];
 
   const sourceLines = sourceCode.split(/\r?\n/);
-  const registerKeys = ['R0', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R17', 'R20'];
+
+  const usedRegs = new Set<string>(['R0', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7']);
+  simulation.instructions.forEach((inst) => {
+    if (inst.destReg) usedRegs.add(inst.destReg);
+    inst.srcRegs.forEach((r) => usedRegs.add(r));
+  });
+  const registerKeys = Array.from(usedRegs).sort(
+    (a, b) => Number(a.replace(/\D/g, '')) - Number(b.replace(/\D/g, ''))
+  );
+  const memoryEntries = Object.entries(snap?.memory ?? simulation.finalMemory ?? {});
 
   const quizButtons: { id: QuizPrediction; label: string; color: string }[] = [
     { id: 'FLOW', label: 'Normal Flow (Shift)', color: 'bg-[#38BDF8]' },
@@ -341,7 +354,6 @@ export function App() {
 
   return (
     <div className="min-h-dvh p-2 sm:p-3 md:p-3.5 pb-24 md:pb-4 flex flex-col gap-2.5 max-w-[1600px] mx-auto">
-      {/* INITIAL WELCOME LANDING CARD ON EVERY LOAD */}
       <WelcomeLandingModal
         open={welcomeOpen}
         onEnterStudio={() => setWelcomeOpen(false)}
@@ -356,10 +368,8 @@ export function App() {
         }}
       />
 
-      {/* INTERACTIVE FRONT-PAGE SPOTLIGHT TOUR OVERLAY */}
       <AppSpotlightTour />
 
-      {/* MID-EXECUTION EDIT BLOCKER POP-UP MODAL */}
       <AnimatePresence>
         {midRunBlockModal && (
           <motion.div
@@ -418,7 +428,6 @@ export function App() {
         )}
       </AnimatePresence>
 
-      {/* LOCK / COMPILE / COPY CONFIRMATION TOAST POP-UP */}
       <AnimatePresence>
         {lockNoticeToast && (
           <motion.div
@@ -443,7 +452,6 @@ export function App() {
         )}
       </AnimatePresence>
 
-      {/* RESPONSIVE TOP NAVIGATION BAR */}
       <header className="nb-card px-3 sm:px-3.5 py-2 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 relative z-30">
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
@@ -502,7 +510,6 @@ export function App() {
           </button>
         </div>
 
-        {/* Tablet & Desktop Playback Controls */}
         <div
           data-tour-id="tour-playback-controls"
           className="hidden md:flex flex-wrap items-center gap-1.5"
@@ -562,7 +569,6 @@ export function App() {
         </div>
       </header>
 
-      {/* FIRST-TIME USER QUICK-START BANNER */}
       {showWelcomeBanner && (
         <div className="nb-card bg-gradient-to-r from-[#E0F2FE] via-[#FEF9C3] to-[#DCFCE7] px-3 sm:px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs">
           <div className="flex flex-wrap items-center gap-2">
@@ -601,7 +607,6 @@ export function App() {
         </div>
       )}
 
-      {/* SECONDARY TABS & HARDWARE TOGGLES */}
       <nav
         className={`flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 rounded-2xl p-0.5 ${
           focusMode ? 'focus-muted' : ''
@@ -661,7 +666,6 @@ export function App() {
         </div>
       </nav>
 
-      {/* INTERACTIVE QUIZ PREDICTION BAR */}
       {quizMode && (
         <div className="nb-card bg-[#FEF9C3] p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 focus-spotlight">
           <div>
@@ -700,9 +704,7 @@ export function App() {
         </div>
       )}
 
-      {/* MAIN RESPONSIVE WORKSPACE */}
       <main className="grid grid-cols-1 lg:grid-cols-12 gap-3 flex-1 items-start">
-        {/* LEFT 7 COLUMNS: TUTOR GUIDE + CYCLE DIAGRAM + 4/5-STAGE PIPELINE */}
         <section className="lg:col-span-7 flex flex-col gap-3 min-w-0">
           <div data-tour-id="tour-tutor-card" className={focusMode ? 'focus-spotlight rounded-3xl' : ''}>
             <GuidedTourOverlay />
@@ -747,11 +749,14 @@ export function App() {
                 >
                   {snap?.badge ?? 'READY'}
                 </span>
-                {snap?.activeForwarding && (
-                  <span className="nb-badge bg-[#34D399] px-2.5 py-0.5 text-[11px] font-extrabold">
-                    ⚡ {snap.activeForwarding.path} ({snap.activeForwarding.reg})
+                {activeForwardingList.map((fwd, idx) => (
+                  <span
+                    key={`${fwd.fromInst}-${fwd.toInst}-${fwd.reg}-${idx}`}
+                    className="nb-badge bg-[#34D399] px-2.5 py-0.5 text-[11px] font-extrabold"
+                  >
+                    ⚡ {fwd.path} ({fwd.reg})
                   </span>
-                )}
+                ))}
               </div>
               <span className="mono text-xs font-bold">Clock = {config.clockNs} ns</span>
             </div>
@@ -787,7 +792,6 @@ export function App() {
           </div>
         </section>
 
-        {/* RIGHT 5 COLUMNS: TRANSACTIONAL RISC EDITOR + LIVE REGISTER FILE + DEPENDENCIES */}
         <section className="lg:col-span-5 flex flex-col gap-3 min-w-0">
           {activeTab === 'visualizer' && (
             <>
@@ -943,38 +947,67 @@ export function App() {
                 )}
               </div>
 
-              {/* LIVE REGISTER FILE VIEWER */}
-              <div className={`nb-card p-3 ${getRegisterSpotlightClass()}`}>
-                <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
-                  <span className="text-xs font-extrabold uppercase">
-                    🗄️ Live Register File (C{String(currentCycle).padStart(2, '0')})
-                  </span>
-                  {snap?.updatedReg && (
-                    <span className="px-2 py-0.5 rounded-full bg-[#34D399] border border-[#18181B] text-[10px] font-extrabold">
-                      {snap.updatedReg.byInst}: {snap.updatedReg.reg} = {snap.updatedReg.newVal}
+              <div className={`nb-card p-3 space-y-2.5 ${getRegisterSpotlightClass()}`}>
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
+                    <span className="text-xs font-extrabold uppercase">
+                      🗄️ Live Register File (C{String(currentCycle).padStart(2, '0')})
                     </span>
-                  )}
+                    {snap?.updatedReg && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#34D399] border border-[#18181B] text-[10px] font-extrabold">
+                        {snap.updatedReg.byInst}: {snap.updatedReg.reg} = {snap.updatedReg.newVal}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 mono text-[11px]">
+                    {registerKeys.map((reg) => {
+                      const val = snap?.registers?.[reg] ?? 0;
+                      const isUpdatedNow = snap?.updatedReg?.reg === reg;
+                      return (
+                        <div
+                          key={reg}
+                          className={`px-2 py-1 rounded-lg border-2 border-[#18181B] flex items-center justify-between ${
+                            isUpdatedNow ? 'bg-[#34D399] font-extrabold cell-pop' : 'bg-[#F8FAFC]'
+                          }`}
+                        >
+                          <span className="text-[#2563EB] font-bold">{reg}</span>
+                          <span className="font-extrabold">{val}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 mono text-[11px]">
-                  {registerKeys.map((reg) => {
-                    const val = snap?.registers?.[reg] ?? 0;
-                    const isUpdatedNow = snap?.updatedReg?.reg === reg;
-                    return (
-                      <div
-                        key={reg}
-                        className={`px-2 py-1 rounded-lg border-2 border-[#18181B] flex items-center justify-between ${
-                          isUpdatedNow ? 'bg-[#34D399] font-extrabold cell-pop' : 'bg-[#F8FAFC]'
-                        }`}
-                      >
-                        <span className="text-[#2563EB] font-bold">{reg}</span>
-                        <span className="font-extrabold">{val}</span>
-                      </div>
-                    );
-                  })}
+
+                <div className="border-t border-slate-300 pt-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
+                    <span className="text-[11px] font-extrabold uppercase">
+                      💾 Data Memory Words
+                    </span>
+                    {snap?.updatedMem && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#A78BFA] border border-[#18181B] text-[10px] font-extrabold">
+                        {snap.updatedMem.byInst}: Mem[{snap.updatedMem.addr}] = {snap.updatedMem.newVal}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 mono text-[11px]">
+                    {memoryEntries.map(([addr, val]) => {
+                      const isMemUpdated = snap?.updatedMem?.addr === Number(addr);
+                      return (
+                        <div
+                          key={addr}
+                          className={`px-2 py-0.5 rounded-lg border-2 border-[#18181B] flex items-center gap-1.5 ${
+                            isMemUpdated ? 'bg-[#A78BFA] font-extrabold cell-pop' : 'bg-[#F8FAFC]'
+                          }`}
+                        >
+                          <span className="text-slate-600 font-bold">[{addr}]</span>
+                          <span className="font-extrabold">{val}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
-              {/* DATA DEPENDENCIES & AWAITING CONDITIONS */}
               <div className={`nb-card p-3 ${getConditionSpotlightClass()}`}>
                 <div className="flex flex-wrap items-center justify-between mb-1.5 gap-2">
                   <span className="text-xs font-extrabold uppercase">
@@ -991,9 +1024,9 @@ export function App() {
                 ) : (
                   <div className="space-y-1.5 max-h-[145px] overflow-y-auto pr-1">
                     {simulation.dependencies.map((d, idx) => {
-                      const isFwdNow =
-                        snap?.activeForwarding?.fromInst === d.fromId ||
-                        snap?.activeForwarding?.toInst === d.toId;
+                      const isFwdNow = activeForwardingList.some(
+                        (f) => f.fromInst === d.fromId && f.toInst === d.toId
+                      );
                       const isStallNow =
                         snap?.hasStall &&
                         (snap.stageOccupants.ID === d.toId || snap.stageOccupants.MEM === d.fromId);
@@ -1034,7 +1067,6 @@ export function App() {
                 )}
               </div>
 
-              {/* LIVE CYCLE HARDWARE SIGNALS */}
               <div className={`nb-card p-3 ${getConditionSpotlightClass()}`}>
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-xs font-extrabold uppercase">
@@ -1093,11 +1125,25 @@ export function App() {
           )}
 
           {activeTab === 'branch' && (
-            <div className="nb-card p-3 sm:p-4 space-y-2 text-xs">
-              <h3 className="font-extrabold text-sm sm:text-base">Control Hazard & Branch Resolution Report</h3>
+            <div className="nb-card p-3 sm:p-4 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-extrabold text-sm sm:text-base">Control Hazard & Branch Resolution Report</h3>
+                <button
+                  onClick={() =>
+                    void updateConfig({
+                      branchResolveStage: config.branchResolveStage === 'EX' ? 'ID' : 'EX',
+                    })
+                  }
+                  className="nb-pill bg-[#FFD60A] px-3 py-1 text-xs font-extrabold"
+                >
+                  Resolve Stage: {config.branchResolveStage} (Switch to{' '}
+                  {config.branchResolveStage === 'EX' ? 'ID' : 'EX'})
+                </button>
+              </div>
               <p>
                 <strong>Branch Mode:</strong> {config.branchTaken ? 'TAKEN' : 'NOT TAKEN'} (Resolves at end of{' '}
-                {config.branchResolveStage})
+                <strong>{config.branchResolveStage}</strong> —{' '}
+                {config.branchResolveStage === 'ID' ? '1-cycle flush penalty' : '2-cycle flush penalty'})
               </p>
               <p>
                 <strong>Flushed Instructions:</strong> {simulation.flushedInstructions} instruction(s) squashed from
@@ -1140,7 +1186,6 @@ export function App() {
         </section>
       </main>
 
-      {/* MOBILE THUMB-ZONE STICKY CYCLE TRANSPORT DOCK (< 768px) */}
       <div className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#FFFDF9]/95 backdrop-blur border-t-[3px] border-[#18181B] px-2.5 py-2 flex items-center justify-between gap-1.5 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]">
         <div className="nb-badge bg-[#FEF9C3] px-2 py-1 mono text-[10px] font-extrabold shrink-0">
           C{String(currentCycle).padStart(2, '0')}/C{String(simulation.totalCycles).padStart(2, '0')} · CPI{' '}

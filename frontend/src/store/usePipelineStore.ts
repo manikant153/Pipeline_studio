@@ -41,7 +41,6 @@ interface PipelineState {
   isPlaying: boolean;
   activeTab: StudioTab;
 
-  // Front-Page App Spotlight Tour
   appTourOpen: boolean;
   appTourStep: number;
 
@@ -65,6 +64,8 @@ interface PipelineState {
   setAppTourStep: (step: number) => void;
 }
 
+let latestSimRequestId = 0;
+
 export const usePipelineStore = create<PipelineState>((set, get) => ({
   sourceCode: LOCAL_PRESETS[0].sourceCode,
   config: DEFAULT_CONFIG,
@@ -86,11 +87,13 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   appTourStep: 0,
 
   initStudio: async () => {
+    const reqId = ++latestSimRequestId;
     set({ isLoading: true });
     const [presets, simRes] = await Promise.all([
       fetchPresetsFromBackend(),
       fetchSimulationFromBackend(get().sourceCode, get().config),
     ]);
+    if (reqId !== latestSimRequestId) return;
     set({
       presets,
       simulation: simRes.result,
@@ -100,6 +103,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   },
 
   setSourceCode: async (code) => {
+    const reqId = ++latestSimRequestId;
     set({
       sourceCode: code,
       currentCycle: 1,
@@ -109,6 +113,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       isLoading: true,
     });
     const simRes = await fetchSimulationFromBackend(code, get().config);
+    if (reqId !== latestSimRequestId) return;
     set({
       simulation: simRes.result,
       engineSource: simRes.source,
@@ -117,6 +122,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   },
 
   updateConfig: async (partial) => {
+    const reqId = ++latestSimRequestId;
     const nextConfig = { ...get().config, ...partial };
     set({
       config: nextConfig,
@@ -127,6 +133,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       isLoading: true,
     });
     const simRes = await fetchSimulationFromBackend(get().sourceCode, nextConfig);
+    if (reqId !== latestSimRequestId) return;
     set({
       simulation: simRes.result,
       engineSource: simRes.source,
@@ -135,6 +142,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   },
 
   loadPreset: async (preset) => {
+    const reqId = ++latestSimRequestId;
     set({
       sourceCode: preset.sourceCode,
       config: preset.config,
@@ -145,6 +153,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       isLoading: true,
     });
     const simRes = await fetchSimulationFromBackend(preset.sourceCode, preset.config);
+    if (reqId !== latestSimRequestId) return;
     set({
       simulation: simRes.result,
       engineSource: simRes.source,
